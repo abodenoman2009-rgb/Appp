@@ -9,6 +9,7 @@ export class VehicleAudioEngine {
   private engineFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
   private muted = false;
+  private volume = 0.45;
   private started = false;
   private hornActive = false;
   private hornOscA: OscillatorNode | null = null;
@@ -115,8 +116,30 @@ export class VehicleAudioEngine {
   setMuted(muted: boolean) {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.45, this.ctx.currentTime, 0.05);
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.05);
     }
+  }
+
+  setVolume(vol: number) {
+    this.volume = Math.max(0, Math.min(1, vol)) * 0.7;
+    if (this.masterGain && this.ctx && !this.muted) {
+      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.05);
+    }
+  }
+
+  playSignalTick(high = true) {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(high ? 880 : 660, now);
+    g.gain.setValueAtTime(0.05, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.03);
   }
 
   isMuted(): boolean {
@@ -151,10 +174,16 @@ export class VehicleAudioEngine {
           ? 44
           : profile === 'v8'
             ? 52
-            : 66;
-    const freq = baseHz + ratio * (profile === 'inline4' ? 145 : 108);
+            : profile === 'inline6'
+              ? 60
+              : 66;
+    const freq = baseHz + ratio * (profile === 'inline4' ? 145 : profile === 'inline6' ? 128 : 108);
     this.engineOsc1.frequency.setTargetAtTime(freq, now, 0.04);
-    this.engineOsc2.frequency.setTargetAtTime(freq * (profile === 'v8' ? 1.5 : 2.0), now, 0.04);
+    this.engineOsc2.frequency.setTargetAtTime(
+      freq * (profile === 'v8' ? 1.5 : profile === 'inline6' ? 1.333 : 2.0),
+      now,
+      0.04,
+    );
     this.engineFilter.frequency.setTargetAtTime(220 + ratio * 650 + throttle * 420, now, 0.05);
     this.engineGain.gain.setTargetAtTime(0.08 + throttle * 0.14 + ratio * 0.08, now, 0.05);
 

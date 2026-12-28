@@ -14,6 +14,7 @@ import { createTextureLibrary, type TextureLibrary } from './textures';
 import { TrafficSystem } from './traffic';
 import type {
   ActiveMissionState,
+  AppSettings,
   CameraMode,
   GameModeId,
   GameScreenState,
@@ -28,7 +29,8 @@ import type {
 } from './types';
 import { buildVehicleModel, type BuiltVehicleRig } from './vehicleBuilder';
 import { getVehicleById } from './vehicles';
-import { buildIbbWorld, type BuiltWorld } from './worldBuilder';
+import { buildIbbWorld, updateTrafficLights, type BuiltWorld } from './worldBuilder';
+import type { ReconstructedBuilding } from './buildingTypes';
 
 const _vecA = new THREE.Vector3();
 const _vecB = new THREE.Vector3();
@@ -107,8 +109,14 @@ export class IbbDriveEngine {
   private hudTimer = 0;
   private titleTime = 0;
   private signalTimer = 0;
+  private lastBlinkOn = false;
+  private worldTime = 0;
   private doorAngle = 0;
   private cameraShake = 0;
+  private cameraShakeEnabled = true;
+  private prevGpShiftUp = false;
+  private prevGpShiftDown = false;
+  private prevGpCam = false;
   private fpsAccum = 0;
   private fpsFrames = 0;
   private currentFps = 60;
@@ -409,6 +417,7 @@ export class IbbDriveEngine {
         _camLookSmoothed.set(p.x + fwdX * 8, p.y + 1.55, p.z + fwdZ * 8);
         this.camera.position.copy(_camPosSmoothed);
         this.camera.lookAt(_camLookSmoothed);
+        this.renderer.render(this.scene, this.camera);
       }
     }
     this.emitHud();
@@ -529,6 +538,7 @@ export class IbbDriveEngine {
     this.physics.damage = Math.max(0, this.physics.damage - 25);
     this.physics.fuelL = Math.max(this.physics.fuelL, this.spec.fuelCapacityL * 0.4);
     this.physics.engineTempC = 86;
+    this.physics.brakeTempC = 42;
     this.physics.y = getTerrainHeight(this.physics.x, this.physics.z);
     this.emitHud();
   }
@@ -561,6 +571,44 @@ export class IbbDriveEngine {
   addCash(amount: number) {
     this.cashYer += amount;
     this.emitHud();
+  }
+
+  applySettings(settings: AppSettings) {
+    this.audio.setVolume(settings.volume);
+    this.cameraShakeEnabled = settings.cameraShake;
+    this.traffic.setDensity(settings.trafficDensity);
+    if (!this.isSoftwareGl) {
+      const targetRatio =
+        settings.graphicsQuality === 'low'
+          ? 1
+          : settings.graphicsQuality === 'medium'
+            ? Math.min(window.devicePixelRatio, 1.5)
+            : Math.min(window.devicePixelRatio, 2);
+      this.renderer.setPixelRatio(targetRatio);
+      const shadows = settings.graphicsQuality !== 'low';
+      this.renderer.shadowMap.enabled = shadows;
+      this.sunLight.castShadow = shadows;
+    }
+    this.handleResize();
+  }
+
+  getSaveSnapshot(): { x: number; z: number; yaw: number; cashYer: number } {
+    return {
+      x: this.physics.x,
+      z: this.physics.z,
+      yaw: this.physics.yaw,
+      cashYer: this.cashYer,
+    };
+  }
+
+  getBuildings(): ReconstructedBuilding[] {
+    return this.world.buildings;
+  }
+
+  rebuildBuildings(next: ReconstructedBuilding[]) {
+    this.world.rebuildBuildings(next);
+    this.applyEnvironment();
+    this.renderer.render(this.scene, this.camera);
   }
 
   private updateMissionBeacon() {
@@ -664,11 +712,11 @@ export class IbbDriveEngine {
   }
 
   private readInput(): PlayerInput {
-    const throttle = Math.max(
+    let throttle = Math.max(
       this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0,
       this.touchInput.throttle ?? 0,
     );
-    const brake = Math.max(
+    let brake = Math.max(
       this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0,
       this.touchInput.brake ?? 0,
     );
@@ -677,12 +725,39 @@ export class IbbDriveEngine {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer += 1;
     if (this.touchInput.steer) steer = this.touchInput.steer;
 
-    const handbrake = this.keys.has('Space') || Boolean(this.touchInput.handbrake);
-    const horn = this.keys.has('KeyH') || Boolean(this.touchInput.horn);
-    const shiftUp = this.shiftUpPending;
-    const shiftDown = this.shiftDownPending;
+    let handbrake = this.keys.has('Space') || Boolean(this.touchInput.handbrake);
+    let horn = this.keys.has('KeyH') || Boolean(this.touchInput.horn);
+    let shiftUp = this.shiftUpPending;
+    let shiftDown = this.shiftDownPending;
     this.shiftUpPending = false;
     this.shiftDownPending = false;
+
+    // Standard Gamepad API polling (Xbox / PlayStation / USB steering wheels)
+    const pads = navigator.getGamepads?.();
+    const gp = pads ? Array.from(pads).find((p) => p && p.connected) : null;
+    if (gp) {
+      const dead = 0.14;
+      const ax0 = gp.axes[0] ?? 0;
+      if (Math.abs(ax0) > dead) {
+        steer = Math.max(-1, Math.min(1, ax0));
+      }
+      const rt = gp.buttons[7]?.value ?? 0;
+      const lt = gp.buttons[6]?.value ?? 0;
+      if (rt > 0.05) throttle = Math.max(throttle, rt);
+      if (lt > 0.05) brake = Math.max(brake, lt);
+      if (gp.buttons[0]?.pressed) handbrake = true;
+      if (gp.buttons[1]?.pressed) horn = true;
+
+      const gpUp = Boolean(gp.buttons[5]?.pressed);
+      const gpDown = Boolean(gp.buttons[4]?.pressed);
+      const gpCam = Boolean(gp.buttons[3]?.pressed);
+      if (gpUp && !this.prevGpShiftUp) shiftUp = true;
+      if (gpDown && !this.prevGpShiftDown) shiftDown = true;
+      if (gpCam && !this.prevGpCam && this.screenState === 'playing') this.cycleCamera();
+      this.prevGpShiftUp = gpUp;
+      this.prevGpShiftDown = gpDown;
+      this.prevGpCam = gpCam;
+    }
 
     return {
       throttle,
@@ -717,8 +792,21 @@ export class IbbDriveEngine {
       w.rotation.x = -p.wheelSpin;
     }
 
-    // Animated cockpit steering wheel
+    // Animated cockpit steering wheel & live analog gauge needles
     this.playerRig.steeringWheel.rotation.z = p.steerAngle * 2.8;
+    if (this.playerRig.rpmNeedle) {
+      const rpmNorm = Math.max(0, Math.min(1, p.rpm / this.spec.redlineRpm));
+      this.playerRig.rpmNeedle.rotation.z = 2.1 - rpmNorm * 4.2;
+    }
+    if (this.playerRig.speedNeedle) {
+      const spdNorm = Math.max(0, Math.min(1, (p.speedMs * 3.6) / 200));
+      this.playerRig.speedNeedle.rotation.z = 2.1 - spdNorm * 4.2;
+    }
+    if (this.playerRig.interiorLight) {
+      const nightOrCockpit = this.timeOfDay === 'night' || this.timeOfDay === 'sunset';
+      this.playerRig.interiorLight.intensity =
+        nightOrCockpit ? (this.cameraMode === 'cockpit' ? 1.8 : 0.9) : this.cameraMode === 'cockpit' ? 0.35 : 0;
+    }
 
     // Articulated doors smooth open/close
     const targetDoor = this.doorsOpen ? 0.92 : 0;
@@ -736,9 +824,14 @@ export class IbbDriveEngine {
       bm.emissiveIntensity = braking ? 3.5 : lightsActive ? 1.1 : 0.3;
     }
 
-    // Blinking turn signals
+    // Blinking turn signals + audible dashboard relay click
     this.signalTimer += dt;
     const blinkOn = Math.floor(this.signalTimer * 2.2) % 2 === 0;
+    const anySignal = this.leftSignal || this.rightSignal || this.hazardLights;
+    if (anySignal && blinkOn !== this.lastBlinkOn && this.screenState === 'playing') {
+      this.audio.playSignalTick(blinkOn);
+    }
+    this.lastBlinkOn = blinkOn;
     for (const ls of this.playerRig.leftSignalMats) {
       ls.emissiveIntensity = (this.leftSignal || this.hazardLights) && blinkOn ? 3.4 : 0;
     }
@@ -791,7 +884,7 @@ export class IbbDriveEngine {
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 5);
     this.camera.updateProjectionMatrix();
 
-    const shake = this.cameraShake * this.cameraShake * 0.35;
+    const shake = this.cameraShakeEnabled ? this.cameraShake * this.cameraShake * 0.35 : 0;
     this.cameraShake = Math.max(0, this.cameraShake - dt * 2.4);
     const sx = (Math.random() - 0.5) * shake;
     const sy = (Math.random() - 0.5) * shake;
@@ -1008,10 +1101,15 @@ export class IbbDriveEngine {
       this.updateMission(dt, res.impactSeverity);
     }
 
+    const simDt = this.screenState === 'paused' ? 0 : dt;
+    this.worldTime += simDt;
+    updateTrafficLights(this.world.trafficLights, this.worldTime);
+    this.world.cloudGroup.rotation.y += simDt * 0.004;
+
     const lightsActive = this.headlightsOn || this.timeOfDay === 'night' || this.weather === 'rain';
-    this.traffic.update(this.screenState === 'paused' ? 0 : dt, this.physics.x, this.physics.z, lightsActive);
-    this.updatePedestrians(this.screenState === 'paused' ? 0 : dt);
-    this.updateRain(this.screenState === 'paused' ? 0 : dt);
+    this.traffic.update(simDt, this.physics.x, this.physics.z, lightsActive, this.world.trafficLights);
+    this.updatePedestrians(simDt);
+    this.updateRain(simDt);
     this.syncVehicleMesh(dt);
     this.updateCamera(dt);
 
@@ -1048,6 +1146,7 @@ export class IbbDriveEngine {
       transmission: this.transmission,
       fuelPct: Math.round((p.fuelL / this.spec.fuelCapacityL) * 100),
       engineTempC: Math.round(p.engineTempC),
+      brakeTempC: Math.round(p.brakeTempC),
       damagePct: Math.round(p.damage),
       absActive: p.absActive,
       tcsActive: p.tcsActive,

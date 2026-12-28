@@ -20,6 +20,9 @@ export interface BuiltVehicleRig {
   brakeLightMats: THREE.MeshStandardMaterial[];
   leftSignalMats: THREE.MeshStandardMaterial[];
   rightSignalMats: THREE.MeshStandardMaterial[];
+  rpmNeedle: THREE.Object3D | null;
+  speedNeedle: THREE.Object3D | null;
+  interiorLight: THREE.PointLight | null;
   dispose: () => void;
 }
 
@@ -503,8 +506,11 @@ export function buildVehicleModel(
     bodyGroup.add(sigR);
   }
 
-  // Full Interior Cockpit (Dashboard + Gauges + Animated Steering Wheel + Seats)
+  // Full Interior Cockpit (Dashboard + Gauges + Animated Needles + Dome Light + Steering Wheel + Seats)
   const steeringWheel = new THREE.Group();
+  let rpmNeedle: THREE.Object3D | null = null;
+  let speedNeedle: THREE.Object3D | null = null;
+  let interiorLight: THREE.PointLight | null = null;
   if (isHero) {
     const dashZ = cabZ - cabLen * 0.34;
     const dash = new THREE.Mesh(
@@ -528,6 +534,37 @@ export function buildVehicleModel(
     );
     cluster.position.set(-0.34, cabTopY + 0.12, dashZ + 0.215);
     bodyGroup.add(cluster);
+
+    // Animated RPM & Speed needles mounted slightly in front of gauge dials
+    const needleMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xff5a2c,
+        emissive: 0xff4218,
+        emissiveIntensity: 1.6,
+        roughness: 0.2,
+      }),
+    );
+    const needleBarGeo = trackGeo(new THREE.BoxGeometry(0.006, 0.042, 0.004));
+    const rpmPivot = new THREE.Group();
+    rpmPivot.position.set(-0.445, cabTopY + 0.118, dashZ + 0.222);
+    const rpmBar = new THREE.Mesh(needleBarGeo, needleMat);
+    rpmBar.position.y = 0.018;
+    rpmPivot.add(rpmBar);
+    bodyGroup.add(rpmPivot);
+    rpmNeedle = rpmPivot;
+
+    const spdPivot = new THREE.Group();
+    spdPivot.position.set(-0.235, cabTopY + 0.118, dashZ + 0.222);
+    const spdBar = new THREE.Mesh(needleBarGeo, needleMat);
+    spdBar.position.y = 0.018;
+    spdPivot.add(spdBar);
+    bodyGroup.add(spdPivot);
+    speedNeedle = spdPivot;
+
+    // Warm interior dome / dashboard glow light (activated at night & cockpit view)
+    interiorLight = new THREE.PointLight(0xffcf88, 0, 2.8, 1.8);
+    interiorLight.position.set(-0.1, cabTopY + cabH * 0.72, cabZ - 0.15);
+    bodyGroup.add(interiorLight);
 
     // Steering wheel positioned on left-hand drive side (Yemen drives on the right!)
     steeringWheel.position.set(-0.34, cabTopY + 0.02, dashZ + 0.31);
@@ -618,6 +655,148 @@ export function buildVehicleModel(
     brakeLightMats: [brakeLightMat],
     leftSignalMats: [leftSigMat],
     rightSignalMats: [rightSigMat],
+    rpmNeedle,
+    speedNeedle,
+    interiorLight,
+    dispose: () => {
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    },
+  };
+}
+
+/** Composite Yemeni street motorcycle + rider rig for urban Ibb traffic */
+export function buildMotorcycleModel(paintHex: string, textures: TextureLibrary): BuiltVehicleRig {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const tg = <T extends THREE.BufferGeometry>(g: T): T => {
+    geos.push(g);
+    return g;
+  };
+  const tm = <T extends THREE.Material>(m: T): T => {
+    mats.push(m);
+    return m;
+  };
+
+  const paintMat = tm(
+    new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(paintHex),
+      metalness: 0.45,
+      roughness: 0.26,
+      clearcoat: 0.9,
+    }),
+  );
+  const darkMat = tm(new THREE.MeshStandardMaterial({ color: 0x1e2125, roughness: 0.72, metalness: 0.3 }));
+  const chromeMat = tm(new THREE.MeshStandardMaterial({ color: 0xd0d5dc, metalness: 0.9, roughness: 0.2 }));
+  const riderMat = tm(new THREE.MeshStandardMaterial({ color: 0x354354, roughness: 0.86 }));
+  const helmetMat = tm(new THREE.MeshStandardMaterial({ color: 0xf1f0eb, roughness: 0.3, metalness: 0.2 }));
+  const headlightMat = tm(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff8e6,
+      emissive: 0xfff2c2,
+      emissiveIntensity: 0.6,
+      roughness: 0.15,
+    }),
+  );
+  const brakeLightMat = tm(
+    new THREE.MeshStandardMaterial({
+      color: 0x8f1a1a,
+      emissive: 0xff2216,
+      emissiveIntensity: 0.35,
+      roughness: 0.2,
+    }),
+  );
+
+  // Contact shadow
+  const shadow = new THREE.Mesh(
+    tg(new THREE.PlaneGeometry(1.1, 2.35)),
+    tm(
+      new THREE.MeshBasicMaterial({
+        map: textures.contactShadow,
+        transparent: true,
+        opacity: 0.44,
+        depthWrite: false,
+      }),
+    ),
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.03;
+  root.add(shadow);
+
+  // Wheels
+  const wheelGeo = tg(new THREE.CylinderGeometry(0.32, 0.32, 0.12, 14));
+  const rimGeo = tg(new THREE.CylinderGeometry(0.2, 0.2, 0.13, 10));
+  const fPivot = new THREE.Group();
+  const fSpin = new THREE.Group();
+  fPivot.position.set(0, 0.32, -0.72);
+  const ft = new THREE.Mesh(wheelGeo, darkMat);
+  ft.rotation.z = Math.PI / 2;
+  const fr = new THREE.Mesh(rimGeo, chromeMat);
+  fr.rotation.z = Math.PI / 2;
+  fSpin.add(ft, fr);
+  fPivot.add(fSpin);
+
+  const rPivot = new THREE.Group();
+  const rSpin = new THREE.Group();
+  rPivot.position.set(0, 0.32, 0.68);
+  const rt = new THREE.Mesh(wheelGeo, darkMat);
+  rt.rotation.z = Math.PI / 2;
+  const rr = new THREE.Mesh(rimGeo, chromeMat);
+  rr.rotation.z = Math.PI / 2;
+  rSpin.add(rt, rr);
+  rPivot.add(rSpin);
+  root.add(fPivot, rPivot);
+
+  // Frame, fuel tank, seat, handlebars & lights
+  const frame = new THREE.Mesh(tg(new THREE.BoxGeometry(0.22, 0.36, 1.38)), darkMat);
+  frame.position.set(0, 0.54, 0.02);
+  const tank = new THREE.Mesh(tg(new THREE.BoxGeometry(0.3, 0.24, 0.58)), paintMat);
+  tank.position.set(0, 0.8, -0.22);
+  const seat = new THREE.Mesh(tg(new THREE.BoxGeometry(0.26, 0.12, 0.68)), darkMat);
+  seat.position.set(0, 0.72, 0.32);
+  const handlebar = new THREE.Mesh(tg(new THREE.CylinderGeometry(0.022, 0.022, 0.68, 8)), chromeMat);
+  handlebar.rotation.z = Math.PI / 2;
+  handlebar.position.set(0, 1.0, -0.5);
+  const fork = new THREE.Mesh(tg(new THREE.BoxGeometry(0.18, 0.68, 0.08)), chromeMat);
+  fork.position.set(0, 0.68, -0.6);
+  fork.rotation.x = 0.28;
+  const hl = new THREE.Mesh(tg(new THREE.BoxGeometry(0.16, 0.14, 0.08)), headlightMat);
+  hl.position.set(0, 0.88, -0.74);
+  const tl = new THREE.Mesh(tg(new THREE.BoxGeometry(0.14, 0.09, 0.06)), brakeLightMat);
+  tl.position.set(0, 0.76, 0.86);
+  const exhaust = new THREE.Mesh(tg(new THREE.CylinderGeometry(0.036, 0.04, 0.75, 8)), chromeMat);
+  exhaust.rotation.x = Math.PI / 2;
+  exhaust.position.set(0.18, 0.38, 0.5);
+
+  // Seated rider silhouette
+  const torso = new THREE.Mesh(tg(new THREE.BoxGeometry(0.34, 0.52, 0.24)), riderMat);
+  torso.position.set(0, 1.12, 0.16);
+  torso.rotation.x = -0.28;
+  const helmet = new THREE.Mesh(tg(new THREE.SphereGeometry(0.15, 10, 10)), helmetMat);
+  helmet.position.set(0, 1.5, 0.04);
+
+  bodyGroup.add(frame, tank, seat, handlebar, fork, hl, tl, exhaust, torso, helmet);
+
+  const emptyPivot = new THREE.Group();
+  return {
+    root,
+    bodyGroup,
+    paintMaterials: [paintMat],
+    wheelPivots: { fl: fPivot, fr: emptyPivot, rl: rPivot, rr: emptyPivot },
+    wheelSpinMeshes: [fSpin, rSpin],
+    steeringWheel: emptyPivot,
+    leftDoorPivot: emptyPivot,
+    rightDoorPivot: emptyPivot,
+    headlightMats: [headlightMat],
+    brakeLightMats: [brakeLightMat],
+    leftSignalMats: [],
+    rightSignalMats: [],
+    rpmNeedle: null,
+    speedNeedle: null,
+    interiorLight: null,
     dispose: () => {
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());

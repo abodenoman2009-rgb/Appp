@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DISTRICTS,
   ROADS,
+  geoToWorld,
   getDistrictAt,
   getElevationMeters,
   getSurfaceGrip,
@@ -10,9 +11,16 @@ import {
   querySurface,
   worldToGeo,
 } from './mapData';
+import {
+  SAMPLE_OSM_GEOJSON,
+  analyzeBuildingVerification,
+  buildDefaultIbbCatalog,
+  exportReconstructionManifest,
+  importOsmGeoJson,
+} from './buildingRegistry';
 import { createInitialVehicleState, stepVehiclePhysics } from './physics';
 import { VEHICLES, getVehicleById } from './vehicles';
-import { MISSIONS, getMissionByMode } from './missions';
+import { GAME_MODES, MISSIONS, getMissionByMode } from './missions';
 import type { PlayerInput } from './types';
 
 const ZERO_INPUT: PlayerInput = {
@@ -150,11 +158,85 @@ test('obstacle collision bounces vehicle and records structural damage', () => {
   assert.ok(state.damage > 2);
 });
 
-test('all 10 vehicles and all playable modes resolve cleanly', () => {
+test('all 10 vehicles and all 9 playable modes resolve cleanly', () => {
   assert.equal(VEHICLES.length, 10);
-  assert.ok(MISSIONS.length >= 7);
+  assert.equal(GAME_MODES.length, 9);
+  assert.ok(MISSIONS.length >= 8);
   assert.equal(getMissionByMode('free_roam'), null);
   assert.ok(getMissionByMode('taxi'));
   assert.ok(getMissionByMode('mountain'));
   assert.ok(getMissionByMode('parking'));
+  assert.ok(getMissionByMode('traffic'));
+
+  const lc = getVehicleById('lc_2007_gxr');
+  assert.equal(lc.engineProfile, 'inline6');
+  assert.equal(lc.peakTorqueNm, 407);
+  assert.equal(lc.gearRatios.length, 5);
+});
+
+test('brake temperature rises under hard braking and cools during coasting', () => {
+  const lc = getVehicleById('lc_2007_gxr');
+  const state = createInitialVehicleState(lc, 4, 90, Math.PI);
+  const initialTemp = state.brakeTempC;
+
+  for (let i = 0; i < 60; i++) {
+    state.vz = 24;
+    state.speedMs = 24;
+    stepVehiclePhysics(state, lc, { ...ZERO_INPUT, brake: 1 }, 'manual', 'clear', 0.05);
+  }
+  const hotTemp = state.brakeTempC;
+  assert.ok(hotTemp > initialTemp + 100, `Expected brake heating, got ${hotTemp}°C from ${initialTemp}°C`);
+
+  for (let i = 0; i < 120; i++) {
+    stepVehiclePhysics(state, lc, ZERO_INPUT, 'manual', 'clear', 0.05);
+  }
+  assert.ok(state.brakeTempC < hotTemp - 20, `Expected brake cooling, hot=${hotTemp}°C now=${state.brakeTempC}°C`);
+});
+
+test('geoToWorld is exact inverse of worldToGeo', () => {
+  const sample = { x: 142.5, z: -288.2 };
+  const geo = worldToGeo(sample.x, sample.z);
+  const back = geoToWorld(geo.lat, geo.lon);
+  assert.ok(Math.abs(back.x - sample.x) < 0.01);
+  assert.ok(Math.abs(back.z - sample.z) < 0.01);
+});
+
+test('reconstructed building catalog covers all 10 districts with zero road overlaps', () => {
+  const catalog = buildDefaultIbbCatalog();
+  assert.ok(catalog.length >= 60, `Expected >= 60 reconstructed buildings, got ${catalog.length}`);
+
+  const districtSet = new Set(catalog.map((b) => b.districtId));
+  for (const d of DISTRICTS) {
+    assert.ok(districtSet.has(d.id), `Missing reconstructed buildings for district ${d.id}`);
+  }
+
+  for (const landmarkId of [
+    'lm_governorate_complex',
+    'lm_al_manar_hotel',
+    'lm_saba_mall',
+    'lm_al_thawra_hospital',
+    'lm_ibb_university',
+    'lm_great_mosque_ibb',
+    'lm_queen_arwa_mosque',
+  ]) {
+    assert.ok(catalog.some((b) => b.id === landmarkId), `Missing landmark ${landmarkId}`);
+  }
+
+  const audit = analyzeBuildingVerification(catalog);
+  const roadErrors = audit.diffs.filter((d) => d.kind === 'road_overlap');
+  assert.equal(roadErrors.length, 0, `Road overlaps detected: ${roadErrors.map((e) => e.buildingName).join(', ')}`);
+});
+
+test('OSM GeoJSON importer extrudes polygon footprints and manifest export includes UE5 transforms', () => {
+  const res = importOsmGeoJson(SAMPLE_OSM_GEOJSON);
+  assert.equal(res.buildings.length, 1);
+  assert.equal(res.skipped, 0);
+  assert.equal(res.buildings[0].shape, 'polygon');
+  assert.equal(res.buildings[0].floors, 5);
+  assert.ok((res.buildings[0].footprint?.length ?? 0) >= 6);
+
+  const manifest = JSON.parse(exportReconstructionManifest(res.buildings));
+  assert.equal(manifest.schema, 'ibb-city-drive.reconstruction.v1');
+  assert.ok(manifest.buildings[0].ue5TransformCm);
+  assert.equal(manifest.worldOrigin.elevationM, 2050);
 });

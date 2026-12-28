@@ -16,10 +16,16 @@ export const WORLD_RADIUS = 760;
 export const TERRAIN_EXTENT = 1900; // Visual mountains extend well past playable radius
 
 export function worldToGeo(x: number, z: number): { lat: number; lon: number } {
-  // Approximate real-world scale mapping (~180m world = ~0.011 deg visually compressed)
+  // Approximate real-world scale mapping anchored at Ibb City Center roundabout
   const lat = IBB_ORIGIN_LAT - z * 0.000042;
   const lon = IBB_ORIGIN_LON + x * 0.000044;
   return { lat, lon };
+}
+
+export function geoToWorld(lat: number, lon: number): { x: number; z: number } {
+  const x = (lon - IBB_ORIGIN_LON) / 0.000044;
+  const z = (IBB_ORIGIN_LAT - lat) / 0.000042;
+  return { x, z };
 }
 
 export const DISTRICTS: DistrictInfo[] = [

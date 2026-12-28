@@ -523,11 +523,14 @@ export function GameHud({
               </div>
             </div>
 
-            {(hud.absActive || hud.tcsActive || hud.handbrake) && (
+            {(hud.absActive || hud.tcsActive || hud.handbrake || hud.brakeTempC > 360) && (
               <div className="mt-1.5 flex items-center gap-2 font-mono-num text-[10px] font-bold">
                 {hud.absActive && <span className="text-[#f1c12c]">ABS</span>}
                 {hud.tcsActive && <span className="text-[#f1c12c]">TCS</span>}
                 {hud.handbrake && <span className="text-[#e06354]">PARK</span>}
+                {hud.brakeTempC > 360 && (
+                  <span className="text-[#ff6a4d]">BRK HOT {hud.brakeTempC}°</span>
+                )}
               </div>
             )}
           </div>

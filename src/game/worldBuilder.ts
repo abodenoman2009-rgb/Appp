@@ -6,6 +6,9 @@ import {
   getTerrainHeight,
   querySurface,
 } from './mapData';
+import { buildReconstructedBuildings, type ReconstructedBuildingLayer } from './buildingBuilder';
+import { loadReconstructedBuildings } from './buildingRegistry';
+import type { ReconstructedBuilding } from './buildingTypes';
 import type { ObstacleBox } from './physics';
 import type { TextureLibrary } from './textures';
 import type { RoadDefinition } from './types';
@@ -21,6 +24,33 @@ export interface PedestrianActor {
   speed: number;
 }
 
+export interface TrafficLightActor {
+  group: THREE.Group;
+  redMat: THREE.MeshStandardMaterial;
+  amberMat: THREE.MeshStandardMaterial;
+  greenMat: THREE.MeshStandardMaterial;
+  x: number;
+  z: number;
+  axis: 'ns' | 'ew';
+  phaseOffset: number;
+  state: 'green' | 'amber' | 'red';
+}
+
+export function updateTrafficLights(lights: TrafficLightActor[], timeS: number) {
+  const cycle = 22;
+  for (const tl of lights) {
+    const t = ((timeS + tl.phaseOffset) % cycle + cycle) % cycle;
+    const isNs = tl.axis === 'ns';
+    const localT = isNs ? t : (t + cycle * 0.5) % cycle;
+    const nextState: 'green' | 'amber' | 'red' =
+      localT < 8.5 ? 'green' : localT < 11 ? 'amber' : 'red';
+    tl.state = nextState;
+    tl.redMat.emissiveIntensity = nextState === 'red' ? 3.2 : 0.12;
+    tl.amberMat.emissiveIntensity = nextState === 'amber' ? 3.0 : 0.1;
+    tl.greenMat.emissiveIntensity = nextState === 'green' ? 3.0 : 0.12;
+  }
+}
+
 export interface BuiltWorld {
   group: THREE.Group;
   obstacles: ObstacleBox[];
@@ -28,9 +58,13 @@ export interface BuiltWorld {
   streetlightBulbMats: THREE.MeshStandardMaterial[];
   windowGlowMats: THREE.MeshStandardMaterial[];
   pedestrians: PedestrianActor[];
+  trafficLights: TrafficLightActor[];
+  cloudGroup: THREE.Group;
   fuelStations: Array<{ x: number; z: number; radius: number }>;
   missionBeacon: THREE.Group;
   parkingBayMesh: THREE.Mesh;
+  buildings: ReconstructedBuilding[];
+  rebuildBuildings: (next: ReconstructedBuilding[]) => void;
   dispose: () => void;
 }
 
@@ -138,7 +172,7 @@ function buildRoadRibbon(
 
   // Concrete median islands along Taiz Street, Yarim Road, Ring Road
   if (road.hasMedian) {
-    const medianGeo = new THREE.BoxGeometry(0.75, 0.34, 8.5);
+    const medianGeo = new THREE.BoxGeometry(0.48, 0.28, 7.6);
     geos.push(medianGeo);
     const count = Math.floor(totalLen / 18);
     const dummy = new THREE.Object3D();
@@ -475,147 +509,44 @@ export function buildIbbWorld(textures: TextureLibrary): BuiltWorld {
   buildMosque(78, -48, false, group, obstacles, geos, mats);
   buildMosque(-395, 446, true, group, obstacles, geos, mats);
 
-  // 5. Authentic Yemeni Buildings, Tower Houses & Shops lining Ibb Streets
-  const facadeMats = [
-    new THREE.MeshStandardMaterial({ map: textures.yemeniTowerDark, roughness: 0.82 }),
-    new THREE.MeshStandardMaterial({ map: textures.yemeniTowerWarm, roughness: 0.78 }),
-    new THREE.MeshStandardMaterial({ map: textures.yemeniOldWhite, roughness: 0.84 }),
-    new THREE.MeshStandardMaterial({ map: textures.yemeniModern, roughness: 0.75 }),
-  ];
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x8d8272, roughness: 0.92 });
-  const tankMat = new THREE.MeshStandardMaterial({ color: 0x3b4852, roughness: 0.5, metalness: 0.35 });
-  const windowGlowMats: THREE.MeshStandardMaterial[] = [];
-  mats.push(...facadeMats, roofMat, tankMat);
+  // 5. Georeferenced Real-World Building Reconstruction Layer (ZERO random boxes!)
+  const staticObstacles: ObstacleBox[] = [...obstacles];
+  let buildings: ReconstructedBuilding[] = loadReconstructedBuildings();
+  let buildingLayer: ReconstructedBuildingLayer = buildReconstructedBuildings(buildings, textures);
+  group.add(buildingLayer.group);
 
-  const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
-  geos.push(unitBoxGeo);
+  obstacles.push(...buildingLayer.obstacles);
+  const windowGlowMats: THREE.MeshStandardMaterial[] = [...buildingLayer.windowGlowMats];
 
+  // Keep tree exclusion list synced with actual reconstructed buildings
   const placedBuildings: Array<{ x: number; z: number; r: number }> = [
     { x: 78, z: -48, r: 22 },
     { x: -395, z: 446, r: 26 },
-    { x: -148, z: 56, r: 20 }, // Parking lot kept clear!
-    { x: -16, z: 196, r: 16 }, // Taiz fuel station kept clear
-    { x: -222, z: -135, r: 16 }, // Ring fuel station kept clear
+    { x: -148, z: 56, r: 20 },
+    { x: -16, z: 196, r: 16 },
+    { x: -222, z: -135, r: 16 },
+    ...buildings.map((b) => ({
+      x: b.x,
+      z: b.z,
+      r: Math.max(b.width, b.depth) * 0.58,
+    })),
   ];
 
-  const canPlaceBuilding = (bx: number, bz: number, br: number): boolean => {
-    const s = querySurface(bx, bz);
-    if (s.distanceToRoad < br * 0.8 + 4.8) return false;
-    if (Math.hypot(bx, bz) < 44) return false;
-    for (const p of placedBuildings) {
-      if (Math.hypot(bx - p.x, bz - p.z) < br + p.r + 3.0) return false;
-    }
-    return true;
-  };
-
-  // Place buildings cleanly beside every urban and village road
   const urbanRoads = ROADS.filter(
     (r) => r.surface !== 'gravel' && r.surface !== 'mud' && r.id !== 'central_roundabout',
   );
-  for (const road of urbanRoads) {
-    const pts = road.points.map((p) => new THREE.Vector3(p.x, p.y ?? 0, p.z));
-    const curve = new THREE.CatmullRomCurve3(pts, Boolean(road.isLoop));
-    const len = curve.getLength();
-    const isRural =
-      road.id === 'al_udayn_road' ||
-      road.id === 'badan_road' ||
-      road.id === 'al_makhadir_road';
-    const step = isRural ? 38 : 20;
-    const steps = Math.floor(len / step);
-    const pt = new THREE.Vector3();
-    const tan = new THREE.Vector3();
-    const right = new THREE.Vector3();
-    const up = new THREE.Vector3(0, 1, 0);
 
-    for (let i = 1; i < steps; i++) {
-      const u = i / steps;
-      curve.getPointAt(u, pt);
-      curve.getTangentAt(u, tan).normalize();
-      right.crossVectors(tan, up).normalize();
-      const yaw = Math.atan2(tan.x, tan.z);
-
-      for (const side of [-1, 1]) {
-        if (isRural && rng() > 0.48) continue;
-        if (!isRural && rng() > 0.84) continue;
-
-        const w = 8.5 + rng() * 8.5;
-        const d = 8.5 + rng() * 7.5;
-        const h =
-          road.districtId === 'al_mashannah' || road.districtId === 'jiblah'
-            ? 14 + rng() * 11 // Iconic tall Yemeni tower houses!
-            : road.districtId === 'taiz_street' || road.districtId === 'al_dhihar'
-              ? 11 + rng() * 10
-              : 8 + rng() * 8;
-
-        const distFromCenter = road.width * 0.5 + d * 0.5 + (isRural ? 9 : 4.5) + rng() * 3.5;
-        const bx = pt.x + right.x * side * distFromCenter;
-        const bz = pt.z + right.z * side * distFromCenter;
-        const br = Math.max(w, d) * 0.55;
-        if (!canPlaceBuilding(bx, bz, br)) continue;
-
-        const by = getTerrainHeight(bx, bz);
-        const fMat =
-          road.districtId === 'jiblah' || road.districtId === 'al_mashannah'
-            ? facadeMats[rng() > 0.45 ? 0 : 2]
-            : facadeMats[Math.floor(rng() * facadeMats.length)];
-
-        const bMesh = new THREE.Mesh(unitBoxGeo, fMat);
-        bMesh.position.set(bx, by + h * 0.5 - 0.5, bz);
-        bMesh.scale.set(w, h + 1.0, d);
-        bMesh.rotation.y = yaw;
-        bMesh.castShadow = Math.hypot(bx, bz) < 280;
-        bMesh.receiveShadow = true;
-        group.add(bMesh);
-
-        // Flat rooftop parapet & classic Yemeni water tank
-        const roof = new THREE.Mesh(unitBoxGeo, roofMat);
-        roof.position.set(bx, by + h + 0.12, bz);
-        roof.scale.set(w + 0.25, 0.25, d + 0.25);
-        roof.rotation.y = yaw;
-        group.add(roof);
-
-        if (rng() > 0.45) {
-          const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 1.3, 8), tankMat);
-          tank.position.set(
-            bx + (rng() - 0.5) * (w * 0.4),
-            by + h + 0.85,
-            bz + (rng() - 0.5) * (d * 0.4),
-          );
-          group.add(tank);
-        }
-
-        // Arabic commercial shop signboard on Taiz Street & Al Dhihar ground floors
-        if (
-          (road.id === 'taiz_street' ||
-            road.id === 'al_dhihar_ave' ||
-            road.id === 'al_mashannah_ave') &&
-          rng() > 0.35
-        ) {
-          const sTex = textures.shopSigns[Math.floor(rng() * textures.shopSigns.length)];
-          const sMat = new THREE.MeshStandardMaterial({
-            map: sTex,
-            emissive: 0x3b3526,
-            emissiveMap: sTex,
-            emissiveIntensity: 0.25,
-            roughness: 0.45,
-          });
-          mats.push(sMat);
-          windowGlowMats.push(sMat);
-          const sign = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(w * 0.78, 6.2), 1.45), sMat);
-          sign.position.set(
-            bx - right.x * side * (d * 0.52),
-            by + 3.4,
-            bz - right.z * side * (d * 0.52),
-          );
-          sign.lookAt(bx - right.x * side * 30, by + 3.4, bz - right.z * side * 30);
-          group.add(sign);
-        }
-
-        placedBuildings.push({ x: bx, z: bz, r: br });
-        obstacles.push({ x: bx, z: bz, halfW: w * 0.46, halfD: d * 0.46, height: h });
-      }
-    }
-  }
+  const rebuildBuildings = (next: ReconstructedBuilding[]) => {
+    group.remove(buildingLayer.group);
+    buildingLayer.dispose();
+    buildings = next;
+    buildingLayer = buildReconstructedBuildings(buildings, textures);
+    group.add(buildingLayer.group);
+    obstacles.length = 0;
+    obstacles.push(...staticObstacles, ...buildingLayer.obstacles);
+    windowGlowMats.length = 0;
+    windowGlowMats.push(...buildingLayer.windowGlowMats);
+  };
 
   // 6. Fuel Stations (Taiz Street & Ring Road — stopping near them refuels vehicle!)
   const fuelStations: Array<{ x: number; z: number; radius: number }> = [];
@@ -923,6 +854,157 @@ export function buildIbbWorld(textures: TextureLibrary): BuiltWorld {
   missionBeacon.add(beaconRing, beaconPillar);
   group.add(missionBeacon);
 
+  // 14. Roadside Yemeni Vendor Stalls (striped canopies + produce crates)
+  const stallClusters = [
+    { x: 34, z: 162, rot: 0, count: 4, spacing: 5.4 }, // Taiz Street Market
+    { x: -118, z: -420, rot: Math.PI / 2, count: 3, spacing: 5.6 }, // Al Makhadir Produce Souq
+  ];
+  const crateMat = new THREE.MeshStandardMaterial({ color: 0x8a5f32, roughness: 0.88 });
+  const fruitColors = [0xd6482b, 0x4b8f38, 0xe8b92f, 0xd47626];
+  const canopyPalette = [0xb93026, 0x1e6b4f, 0x2a548a, 0xc77d24];
+  const stallPostGeo = new THREE.CylinderGeometry(0.06, 0.06, 2.55, 6);
+  const stallCanopyGeo = new THREE.BoxGeometry(3.8, 0.14, 2.8);
+  const crateGeo = new THREE.BoxGeometry(1.15, 0.55, 0.9);
+  const produceGeo = new THREE.BoxGeometry(0.95, 0.2, 0.72);
+  geos.push(stallPostGeo, stallCanopyGeo, crateGeo, produceGeo);
+  mats.push(crateMat);
+
+  for (const sc of stallClusters) {
+    const cg = new THREE.Group();
+    cg.position.set(sc.x, getTerrainHeight(sc.x, sc.z), sc.z);
+    cg.rotation.y = sc.rot;
+    for (let i = 0; i < sc.count; i++) {
+      const sg = new THREE.Group();
+      sg.position.set(0, 0, (i - (sc.count - 1) * 0.5) * sc.spacing);
+      const canopyMat = new THREE.MeshStandardMaterial({
+        color: canopyPalette[i % canopyPalette.length],
+        roughness: 0.78,
+      });
+      const prodMat = new THREE.MeshStandardMaterial({
+        color: fruitColors[i % fruitColors.length],
+        roughness: 0.72,
+      });
+      mats.push(canopyMat, prodMat);
+
+      const canopy = new THREE.Mesh(stallCanopyGeo, canopyMat);
+      canopy.position.y = 2.55;
+      canopy.rotation.z = 0.08;
+      sg.add(canopy);
+      for (const px of [-1.7, 1.7]) {
+        for (const pz of [-1.2, 1.2]) {
+          const post = new THREE.Mesh(stallPostGeo, poleMat);
+          post.position.set(px, 1.27, pz);
+          sg.add(post);
+        }
+      }
+      for (const cz of [-0.72, 0.72]) {
+        const crate = new THREE.Mesh(crateGeo, crateMat);
+        crate.position.set(0.35, 0.28, cz);
+        sg.add(crate);
+        const prod = new THREE.Mesh(produceGeo, prodMat);
+        prod.position.set(0.35, 0.62, cz);
+        sg.add(prod);
+      }
+      cg.add(sg);
+    }
+    group.add(cg);
+  }
+
+  // 15. Working 3D Traffic Light Signals at Major Ibb Intersections
+  const trafficLights: TrafficLightActor[] = [];
+  const tlConfigs: Array<{ x: number; z: number; rot: number; axis: 'ns' | 'ew'; phase: number }> = [
+    { x: 18, z: 170, rot: 0, axis: 'ns', phase: 0 }, // Taiz St / Market crossroad
+    { x: 24, z: 258, rot: 0.25, axis: 'ns', phase: 4 }, // South Ring / Taiz St
+    { x: -272, z: 28, rot: Math.PI / 2, axis: 'ew', phase: 2 }, // Al Dhihar / West Ring
+    { x: 12, z: -265, rot: Math.PI, axis: 'ns', phase: 7 }, // North Ring / Yarim Rd
+  ];
+  const housingMat = new THREE.MeshStandardMaterial({ color: 0x1e2124, roughness: 0.55, metalness: 0.4 });
+  const tlPoleGeo = new THREE.CylinderGeometry(0.11, 0.14, 5.4, 8);
+  const tlArmGeo = new THREE.BoxGeometry(3.2, 0.16, 0.16);
+  const tlBoxGeo = new THREE.BoxGeometry(0.46, 1.24, 0.42);
+  const tlLampGeo = new THREE.CircleGeometry(0.14, 12);
+  geos.push(tlPoleGeo, tlArmGeo, tlBoxGeo, tlLampGeo);
+  mats.push(housingMat);
+
+  for (const cfg of tlConfigs) {
+    const tlg = new THREE.Group();
+    const ty = getTerrainHeight(cfg.x, cfg.z);
+    tlg.position.set(cfg.x, ty, cfg.z);
+    tlg.rotation.y = cfg.rot;
+
+    const pMesh = new THREE.Mesh(tlPoleGeo, poleMat);
+    pMesh.position.y = 2.7;
+    const arm = new THREE.Mesh(tlArmGeo, poleMat);
+    arm.position.set(-1.5, 5.2, 0);
+    const box = new THREE.Mesh(tlBoxGeo, housingMat);
+    box.position.set(-2.9, 5.05, 0);
+
+    const redMat = new THREE.MeshStandardMaterial({ color: 0x551212, emissive: 0xff2218, emissiveIntensity: 0.15, roughness: 0.2 });
+    const amberMat = new THREE.MeshStandardMaterial({ color: 0x554210, emissive: 0xffb318, emissiveIntensity: 0.1, roughness: 0.2 });
+    const greenMat = new THREE.MeshStandardMaterial({ color: 0x114f26, emissive: 0x20df66, emissiveIntensity: 2.8, roughness: 0.2 });
+    mats.push(redMat, amberMat, greenMat);
+
+    for (const faceZ of [0.22, -0.22]) {
+      const fRot = faceZ > 0 ? 0 : Math.PI;
+      const rLamp = new THREE.Mesh(tlLampGeo, redMat);
+      rLamp.position.set(-2.9, 5.42, faceZ);
+      rLamp.rotation.y = fRot;
+      const aLamp = new THREE.Mesh(tlLampGeo, amberMat);
+      aLamp.position.set(-2.9, 5.05, faceZ);
+      aLamp.rotation.y = fRot;
+      const gLamp = new THREE.Mesh(tlLampGeo, greenMat);
+      gLamp.position.set(-2.9, 4.68, faceZ);
+      gLamp.rotation.y = fRot;
+      tlg.add(rLamp, aLamp, gLamp);
+    }
+    tlg.add(pMesh, arm, box);
+    group.add(tlg);
+
+    trafficLights.push({
+      group: tlg,
+      redMat,
+      amberMat,
+      greenMat,
+      x: cfg.x,
+      z: cfg.z,
+      axis: cfg.axis,
+      phaseOffset: cfg.phase,
+      state: 'green',
+    });
+  }
+
+  // 16. Drifting Highland Clouds over Ibb's Terraced Peaks
+  const cloudGroup = new THREE.Group();
+  const cloudPuffGeo = new THREE.DodecahedronGeometry(1, 1);
+  const cloudMat = new THREE.MeshStandardMaterial({
+    color: 0xf4f6f8,
+    roughness: 0.96,
+    metalness: 0,
+    transparent: true,
+    opacity: 0.78,
+  });
+  geos.push(cloudPuffGeo);
+  mats.push(cloudMat);
+  for (let i = 0; i < 14; i++) {
+    const cg = new THREE.Group();
+    const angle = (i / 14) * Math.PI * 2 + rng() * 0.35;
+    const rad = 220 + rng() * 620;
+    const cy = 175 + rng() * 65;
+    cg.position.set(Math.cos(angle) * rad, cy, Math.sin(angle) * rad);
+    const puffCount = 3 + Math.floor(rng() * 3);
+    for (let p = 0; p < puffCount; p++) {
+      const puff = new THREE.Mesh(cloudPuffGeo, cloudMat);
+      const sx = 18 + rng() * 20;
+      const sy = 5.5 + rng() * 4.5;
+      const sz = 14 + rng() * 14;
+      puff.scale.set(sx, sy, sz);
+      puff.position.set((p - puffCount * 0.4) * 14, (rng() - 0.5) * 4, (rng() - 0.5) * 10);
+      cg.add(puff);
+    }
+    cloudGroup.add(cg);
+  }
+  group.add(cloudGroup);
+
   return {
     group,
     obstacles,
@@ -930,10 +1012,17 @@ export function buildIbbWorld(textures: TextureLibrary): BuiltWorld {
     streetlightBulbMats,
     windowGlowMats,
     pedestrians,
+    trafficLights,
+    cloudGroup,
     fuelStations,
     missionBeacon,
     parkingBayMesh,
+    get buildings() {
+      return buildings;
+    },
+    rebuildBuildings,
     dispose: () => {
+      buildingLayer.dispose();
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());
     },

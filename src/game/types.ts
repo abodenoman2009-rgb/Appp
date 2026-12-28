@@ -29,7 +29,8 @@ export type GameModeId =
   | 'highway'
   | 'parking'
   | 'mountain'
-  | 'offroad';
+  | 'offroad'
+  | 'traffic';
 
 export type VehicleClass =
   | 'suv'
@@ -39,7 +40,16 @@ export type VehicleClass =
   | 'bus'
   | 'truck';
 
-export type EngineSoundProfile = 'v8' | 'diesel' | 'inline4' | 'heavy_diesel';
+export type EngineSoundProfile = 'v8' | 'inline6' | 'diesel' | 'inline4' | 'heavy_diesel';
+
+export type GraphicsQuality = 'low' | 'medium' | 'high';
+
+export interface AppSettings {
+  graphicsQuality: GraphicsQuality;
+  volume: number; // 0..1
+  cameraShake: boolean;
+  trafficDensity: 'low' | 'normal' | 'dense';
+}
 
 export interface VehicleSpec {
   id: string;
@@ -175,6 +185,7 @@ export interface VehiclePhysicsState {
   slopeRoll: number;
   fuelL: number;
   engineTempC: number;
+  brakeTempC: number;
   damage: number; // 0..100
   absActive: boolean;
   tcsActive: boolean;
@@ -225,6 +236,7 @@ export interface HudSnapshot {
   transmission: TransmissionMode;
   fuelPct: number;
   engineTempC: number;
+  brakeTempC: number;
   damagePct: number;
   absActive: boolean;
   tcsActive: boolean;
@@ -262,4 +274,7 @@ export interface SavedProgress {
   paintByVehicle: Record<string, string>;
   transmission: TransmissionMode;
   bestTimes: Record<string, number>;
+  savedAt?: string;
+  lastPosition?: { x: number; z: number; yaw: number };
+  settings?: AppSettings;
 }

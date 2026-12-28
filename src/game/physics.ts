@@ -45,6 +45,7 @@ export function createInitialVehicleState(
     slopeRoll: 0,
     fuelL: spec.fuelCapacityL,
     engineTempC: 86,
+    brakeTempC: 42,
     damage: 0,
     absActive: false,
     tcsActive: false,
@@ -210,8 +211,11 @@ export function stepVehiclePhysics(
       : 1.0;
   state.absActive = effectiveBrake > 0.65 && Math.abs(forwardV) > 4.5 && grip < 0.95;
 
+  // Brake fade when brakes overheat on steep mountain descents
+  const brakeFade = state.brakeTempC > 380 ? Math.max(0.68, 1 - (state.brakeTempC - 380) / 900) : 1.0;
+
   const maxBrakeForce = Math.min(
-    spec.brakeForceN * effectiveBrake * absPulse,
+    spec.brakeForceN * effectiveBrake * absPulse * brakeFade,
     spec.massKg * 9.81 * grip * 1.15,
   );
   let brakeForce = 0;
@@ -393,6 +397,11 @@ export function stepVehiclePhysics(
   const uphillHeat = Math.max(0, Math.sin(slopePitch)) * 22;
   const targetTemp = 84 + (state.rpm / spec.redlineRpm) * effectiveThrottle * 16 + uphillHeat + (state.damage * 0.14);
   state.engineTempC += (targetTemp - state.engineTempC) * Math.min(1, dt * 0.45);
+
+  // Brake temperature rises with kinetic energy dissipated, cools with airflow
+  const brakeHeatGain = effectiveBrake * Math.abs(forwardV) * 5.8 * dt;
+  const brakeCooling = (state.brakeTempC - 32) * (0.045 + Math.abs(forwardV) * 0.0045) * dt;
+  state.brakeTempC = Math.max(28, Math.min(580, state.brakeTempC + brakeHeatGain - brakeCooling));
 
   return { impactSeverity, didShift };
 }

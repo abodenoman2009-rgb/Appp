@@ -1,4 +1,4 @@
-import { Car, Play, RotateCcw, Trophy } from 'lucide-react';
+import { Building2, Car, Flag, Play, RotateCcw, Settings, Trophy } from 'lucide-react';
 import { GAME_MODES, formatYer } from '../game/missions';
 import type { ActiveMissionState, GameModeId, GameScreenState } from '../game/types';
 
@@ -10,6 +10,9 @@ interface PauseModalProps {
   onRestart: () => void;
   onSelectMode: (mode: GameModeId) => void;
   onOpenGarage: () => void;
+  onOpenMissions: () => void;
+  onOpenReconstruction: () => void;
+  onOpenSettings: () => void;
   onReturnTitle: () => void;
 }
 
@@ -21,6 +24,9 @@ export function PauseModal({
   onRestart,
   onSelectMode,
   onOpenGarage,
+  onOpenMissions,
+  onOpenReconstruction,
+  onOpenSettings,
   onReturnTitle,
 }: PauseModalProps) {
   const isEnd = screenState === 'gameover' && missionResult !== null;
@@ -98,10 +104,10 @@ export function PauseModal({
               Switch gameplay mode, customize your vehicle, or resume exploring Ibb.
             </p>
 
-            {/* All 8 real gameplay modes */}
+            {/* All 9 real gameplay modes */}
             <div className="mt-4">
               <div className="mb-2 text-xs font-semibold text-[#cfd4cb]">Gameplay Mode</div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {GAME_MODES.map((m) => (
                   <button
                     key={m.id}
@@ -132,15 +138,39 @@ export function PauseModal({
               <button
                 type="button"
                 onClick={onOpenGarage}
-                className="flex items-center gap-1.5 rounded-md border border-white/20 px-4 py-2.5 text-sm font-semibold hover:bg-white/5"
+                className="flex items-center gap-1.5 rounded-md border border-white/20 px-3.5 py-2.5 text-sm font-semibold hover:bg-white/5"
               >
                 <Car className="h-4 w-4 text-[#d9aa4e]" />
                 <span>Garage</span>
               </button>
               <button
                 type="button"
+                onClick={onOpenMissions}
+                className="flex items-center gap-1.5 rounded-md border border-white/20 px-3.5 py-2.5 text-sm font-semibold hover:bg-white/5"
+              >
+                <Flag className="h-4 w-4 text-[#d9aa4e]" />
+                <span>Missions</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenReconstruction}
+                className="flex items-center gap-1.5 rounded-md border border-white/20 px-3.5 py-2.5 text-sm font-semibold hover:bg-white/5"
+              >
+                <Building2 className="h-4 w-4 text-[#d9aa4e]" />
+                <span>Buildings</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="flex items-center gap-1.5 rounded-md border border-white/20 px-3.5 py-2.5 text-sm font-semibold hover:bg-white/5"
+              >
+                <Settings className="h-4 w-4 text-[#d9aa4e]" />
+                <span>Settings</span>
+              </button>
+              <button
+                type="button"
                 onClick={onRestart}
-                className="flex items-center gap-1.5 rounded-md border border-white/20 px-4 py-2.5 text-sm font-semibold hover:bg-white/5"
+                className="flex items-center gap-1.5 rounded-md border border-white/20 px-3.5 py-2.5 text-sm font-semibold hover:bg-white/5"
               >
                 <RotateCcw className="h-4 w-4" />
                 <span>Restart</span>

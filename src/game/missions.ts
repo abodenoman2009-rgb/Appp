@@ -56,6 +56,12 @@ export const GAME_MODES: GameModeInfo[] = [
     arabicName: 'المهام المهنية',
     description: 'Complete a curated series of driving jobs across Ibb to build your earnings.',
   },
+  {
+    id: 'traffic',
+    name: 'Traffic Mode',
+    arabicName: 'وضع الزحام',
+    description: 'Navigate dense Taiz Street and Ring Road traffic safely obeying signals and flow.',
+  },
 ];
 
 export const MISSIONS: MissionDefinition[] = [
@@ -185,6 +191,23 @@ export const MISSIONS: MissionDefinition[] = [
       { x: -165, z: 28, radius: 15, label: 'Al Dhihar', arabicLabel: 'الظهار' },
       { x: 155, z: -26, radius: 15, label: 'Al Mashannah', arabicLabel: 'المشنة' },
       { x: 22, z: -365, radius: 16, label: 'Yarim Road', arabicLabel: 'طريق يريم' },
+    ],
+  },
+  {
+    id: 'traffic_rush_hour',
+    mode: 'traffic',
+    title: 'Taiz Street Rush Hour',
+    arabicTitle: 'زحام شارع تعز',
+    description: 'Weave smoothly through busy urban intersections from City Center to South Ring Junction.',
+    rewardYer: 14000,
+    timeLimitS: 135,
+    recommendedVehicleId: 'corolla_2015',
+    requireLowDamage: true,
+    spawnPos: { x: 3.5, z: 46, yaw: Math.PI },
+    waypoints: [
+      { x: 10, z: 170, radius: 14, label: 'Taiz Street Market', arabicLabel: 'سوق شارع تعز' },
+      { x: 14, z: 258, radius: 15, label: 'South Ring Junction', arabicLabel: 'الدائري الجنوبي' },
+      { x: -165, z: 28, radius: 15, label: 'Al Dhihar Plaza', arabicLabel: 'ساحة الظهار' },
     ],
   },
 ];

@@ -35,12 +35,16 @@ export interface TextureLibrary {
   yemeniTowerWarm: THREE.CanvasTexture;
   yemeniModern: THREE.CanvasTexture;
   yemeniOldWhite: THREE.CanvasTexture;
+  commercialGlass: THREE.CanvasTexture;
+  hospitalFacade: THREE.CanvasTexture;
+  stoneFoundation: THREE.CanvasTexture;
   shopSigns: THREE.CanvasTexture[];
   contactShadow: THREE.CanvasTexture;
   dashboard: THREE.CanvasTexture;
   taxiSign: THREE.CanvasTexture;
   licensePlate: THREE.CanvasTexture;
   createRoadSignTexture: (arabic: string, english: string, bg?: string) => THREE.CanvasTexture;
+  createShopSignTexture: (arabic: string, bg?: string, fg?: string) => THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -301,6 +305,77 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
   const yemeniOldWhite = buildYemeniFacade('#d7cfc1', 'rgba(110,94,70,0.08)', '#faf7f0', 5, 3, false);
   const yemeniModern = buildYemeniFacade('#c9c5bc', 'rgba(60,65,70,0.06)', '#e8e5dd', 4, 5, true);
 
+  // 5b. Commercial glass curtain-wall facade (for banks, malls, hotels along Taiz St)
+  const [cgc, cgctx] = makeCanvas(512, 512);
+  cgctx.fillStyle = '#c4c0b7';
+  cgctx.fillRect(0, 0, 512, 512);
+  for (let y = 0; y < 512; y += 96) {
+    cgctx.fillStyle = '#1b3545';
+    cgctx.fillRect(10, y + 12, 492, 68);
+    const glGrad = cgctx.createLinearGradient(0, y + 12, 512, y + 80);
+    glGrad.addColorStop(0, 'rgba(130, 195, 224, 0.22)');
+    glGrad.addColorStop(0.45, 'rgba(20, 45, 62, 0.1)');
+    glGrad.addColorStop(1, 'rgba(165, 210, 232, 0.28)');
+    cgctx.fillStyle = glGrad;
+    cgctx.fillRect(10, y + 12, 492, 68);
+    cgctx.fillStyle = '#9aa3aa';
+    for (let x = 10; x <= 502; x += 62) {
+      cgctx.fillRect(x, y + 12, 5, 68);
+    }
+    cgctx.fillStyle = '#dedad1';
+    cgctx.fillRect(0, y, 512, 12);
+  }
+  // Commercial ground floor arcade
+  cgctx.fillStyle = '#2c3338';
+  cgctx.fillRect(0, 404, 512, 108);
+  for (let x = 18; x < 500; x += 120) {
+    cgctx.fillStyle = '#1e3c4c';
+    cgctx.fillRect(x, 424, 96, 82);
+    cgctx.fillStyle = '#d9aa4e';
+    cgctx.fillRect(x - 4, 412, 104, 12);
+  }
+  const commercialGlass = track(configureTex(cgc, aniso, true, 1, 1));
+
+  // 5c. Hospital / public institutional concrete facade
+  const [hc, hctx] = makeCanvas(512, 512);
+  hctx.fillStyle = '#ece9e1';
+  hctx.fillRect(0, 0, 512, 512);
+  hctx.fillStyle = '#1f6b64';
+  hctx.fillRect(0, 408, 512, 16);
+  for (let f = 0; f < 4; f++) {
+    const fy = 26 + f * 96;
+    hctx.fillStyle = '#d9d4c7';
+    hctx.fillRect(0, fy - 6, 512, 6);
+    for (let c = 0; c < 6; c++) {
+      const cx = 18 + c * 82;
+      hctx.fillStyle = '#273a44';
+      hctx.fillRect(cx, fy + 14, 58, 52);
+      hctx.fillStyle = '#c8c3b8';
+      hctx.fillRect(cx + 27, fy + 14, 4, 52);
+    }
+  }
+  hctx.fillStyle = '#d5d0c4';
+  hctx.fillRect(0, 424, 512, 88);
+  hctx.fillStyle = '#253238';
+  for (let c = 0; c < 4; c++) {
+    hctx.fillRect(28 + c * 124, 444, 72, 68);
+  }
+  const hospitalFacade = track(configureTex(hc, aniso, true, 1, 1));
+
+  // 5d. Rough dark Yemeni basalt stone foundation & retaining wall masonry
+  const [sfc, sfctx] = makeCanvas(512, 512);
+  sfctx.fillStyle = '#47433e';
+  sfctx.fillRect(0, 0, 512, 512);
+  for (let y = 0; y < 512; y += 32) {
+    const off = (Math.floor(y / 32) % 2) * 28;
+    for (let x = -off; x < 512; x += 56) {
+      const shade = 58 + Math.floor(Math.random() * 34);
+      sfctx.fillStyle = `rgb(${shade + 6},${shade + 2},${shade - 2})`;
+      sfctx.fillRect(x + 2, y + 2, 52, 28);
+    }
+  }
+  const stoneFoundation = track(configureTex(sfc, aniso, true, 2, 1));
+
   // 6. Arabic Shop Signs
   const signTexts: Array<{ ar: string; bg: string; fg: string }> = [
     { ar: 'مطعم إب السياحي', bg: '#184d3a', fg: '#f6d575' },
@@ -423,6 +498,27 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
     return track(configureTex(sc, aniso, true, 1, 1));
   }
 
+  const shopSignCache = new Map<string, THREE.CanvasTexture>();
+  function createShopSignTexture(arabic: string, bg = '#184d3a', fg = '#f6d575'): THREE.CanvasTexture {
+    const key = `${arabic}|${bg}|${fg}`;
+    const existing = shopSignCache.get(key);
+    if (existing) return existing;
+    const [sc, sctx] = makeCanvas(512, 128);
+    sctx.fillStyle = bg;
+    sctx.fillRect(0, 0, 512, 128);
+    sctx.strokeStyle = fg;
+    sctx.lineWidth = 6;
+    sctx.strokeRect(8, 8, 496, 112);
+    sctx.fillStyle = fg;
+    sctx.font = 'bold 48px Cairo, Arial, sans-serif';
+    sctx.textAlign = 'center';
+    sctx.textBaseline = 'middle';
+    sctx.fillText(arabic, 256, 66);
+    const tex = track(configureTex(sc, aniso, true, 1, 1));
+    shopSignCache.set(key, tex);
+    return tex;
+  }
+
   return {
     asphalt,
     damagedAsphalt,
@@ -433,13 +529,18 @@ export function createTextureLibrary(maxAnisotropy: number): TextureLibrary {
     yemeniTowerWarm,
     yemeniModern,
     yemeniOldWhite,
+    commercialGlass,
+    hospitalFacade,
+    stoneFoundation,
     shopSigns,
     contactShadow,
     dashboard,
     taxiSign,
     licensePlate,
     createRoadSignTexture,
+    createShopSignTexture,
     dispose: () => {
+      shopSignCache.clear();
       disposable.forEach((t) => t.dispose());
     },
   };
