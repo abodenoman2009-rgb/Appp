@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+:root {
+  --font-display: 'Barlow Condensed', sans-serif;
+  --font-arabic: 'Cairo', sans-serif;
+  --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #141c17;
+  color: #f3f1ea;
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-arabic {
+  font-family: var(--font-arabic);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp contrast for floating HUD numbers without backdrop-filter stalls */
+.hud-text-shadow {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72), 0 0 1px rgba(0, 0, 0, 0.9);
+}
+
+/* Custom hairline scrollbars inside modals */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(212, 168, 83, 0.38);
+  border-radius: 3px;
+}

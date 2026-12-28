@@ -1,0 +1,6 @@
+{
+  "name": "Ibb City Drive",
+  "description": "Realistic open-world 3D driving simulator set in Ibb Governorate, Yemen.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
